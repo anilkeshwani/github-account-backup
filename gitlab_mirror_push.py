@@ -76,6 +76,9 @@ def ensure_project(namespace: dict, name: str) -> dict:
     full_path = urllib.parse.quote(f"{namespace['full_path']}/{name}", safe="")
     project = api("GET", f"/projects/{full_path}")
     if project:
+        # A same-named project that is not private would publish a private repo.
+        if project.get("visibility") != "private":
+            raise RuntimeError(f"GitLab project {name} is {project.get('visibility')}, not private; refusing to push")
         return project
     payload = {"name": name, "path": name, "visibility": "private"}
     if namespace["kind"] == "group":
