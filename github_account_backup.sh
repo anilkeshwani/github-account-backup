@@ -125,7 +125,9 @@ sync_archive_repo() {
 snapshot_with_restic() {
     restic cat config >/dev/null 2>&1 || restic init || return 1
     restic backup --quiet --tag github-account "$MIRROR_DIR" || return 1
-    restic forget --quiet --tag github-account --prune \
+    # Grouping by tag keeps one retention series even when the laptop's
+    # hostname changes between networks.
+    restic forget --quiet --tag github-account --group-by tags --prune \
         --keep-daily 30 --keep-monthly 12 --keep-yearly 5
 }
 
