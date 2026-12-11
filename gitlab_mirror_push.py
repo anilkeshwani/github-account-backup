@@ -43,18 +43,24 @@ GIT_AUTH = [
 
 def api(method: str, path: str, data: dict | None = None):
     body = json.dumps(data).encode() if data is not None else None
-    req = urllib.request.Request(f"{API}{path}", data=body, method=method)
-    req.add_header("PRIVATE-TOKEN", TOKEN)
-    if body:
-        req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            text = resp.read()
-            return json.loads(text) if text else None
-    except urllib.error.HTTPError as err:
-        if err.code == 404:
-            return None
-        raise RuntimeError(f"{method} {path}: HTTP {err.code} {err.read().decode()[:300]}") from err
+    for attempt in (1, 2, 3):
+        req = urllib.request.Request(f"{API}{path}", data=body, method=method)
+        req.add_header("PRIVATE-TOKEN", TOKEN)
+        if body:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                text = resp.read()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as err:
+            if err.code == 404:
+                return None
+            raise RuntimeError(f"{method} {path}: HTTP {err.code} {err.read().decode()[:300]}") from err
+        except OSError as err:
+            # Dropped connections and timeouts (URLError is an OSError) are usually transient.
+            if attempt == 3:
+                raise RuntimeError(f"{method} {path}: {err}") from err
+            time.sleep(5 * attempt)
 
 
 def git(repo: Path, *args: str, auth: bool = False) -> subprocess.CompletedProcess:
@@ -103,12 +109,16 @@ def main() -> int:
     check_only = "--check" in sys.argv[1:]
     mirror_dir = Path(args[0])
 
-    user = api("GET", "/user")
-    if not user:
-        print("GitLab token was rejected", file=sys.stderr)
+    try:
+        user = api("GET", "/user")
+        if not user:
+            print("GitLab token was rejected", file=sys.stderr)
+            return 1
+        ns_path = os.environ.get("GITLAB_NAMESPACE") or user["username"]
+        namespace = api("GET", f"/namespaces/{urllib.parse.quote(ns_path, safe='')}")
+    except RuntimeError as err:
+        print(f"GitLab is unreachable: {err}", file=sys.stderr)
         return 1
-    ns_path = os.environ.get("GITLAB_NAMESPACE") or user["username"]
-    namespace = api("GET", f"/namespaces/{urllib.parse.quote(ns_path, safe='')}")
     if not namespace:
         print(f"GitLab namespace {ns_path!r} not found", file=sys.stderr)
         return 1
