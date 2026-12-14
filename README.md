@@ -11,7 +11,7 @@ Keeps copies of every repo, gist and wiki of the `anilkeshwani` GitHub account i
 
 Both jobs start through `github_account_backup_run_if_due.sh`, which exits immediately if the job already succeeded in its period. A slot missed while the laptop is asleep fires on wake, and a failed run is retried at the next slot.
 
-The daily job does four things in order. A failure in one does not stop the others, and the job pings healthchecks.io only if all four succeed.
+The daily job does four things in order. A failure in one does not stop the others, and the job pings healthchecks.io only if all four succeed. Each step has a time limit (120, 15, 90 and 60 minutes), after which it is stopped and counted as failed, so a network call that hangs cannot block later runs.
 
 1. `github-backup` (PyPI, pinned to 0.69.1) lists every repo from the GitHub API and fetches each into a bare mirror under `~/backups/github-account/mirror/`. It also saves issues, pull requests, releases, labels, milestones and hooks as JSON. Fetches never prune, so a branch deleted on GitHub stays in the mirror.
 2. `github_account_archive_sync.py` regenerates the working tree of `github-account-archive` from the mirror: the current files of every gist with an index, any wikis, and the issue, pull request, release, label and milestone records. The job commits the changes and pushes them to GitHub. Webhook records are left out because they can hold secrets.

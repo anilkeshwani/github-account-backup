@@ -31,6 +31,8 @@ ARCHIVE_REPO="${ARCHIVE_REPO:-github-account-archive}"
 ARCHIVE_DIR="$BACKUP_ROOT/archive"
 
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Lets git notice a connection that died while the laptop slept.
+export GIT_SSH_COMMAND="ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=4"
 
 log() { echo "$(date '+%Y-%m-%dT%H:%M:%S') $*"; }
 
@@ -65,7 +67,31 @@ else
 fi
 
 failed=()
-step() { local name="$1"; shift; log "$name"; "$@" || { failed+=("$name"); log "FAILED: $name"; }; }
+kill_tree() {
+    local child
+    for child in $(pgrep -P "$1"); do kill_tree "$child"; done
+    kill -TERM "$1" 2>/dev/null || true
+}
+
+# step NAME LIMIT_MINUTES COMMAND...
+# A network call that hangs (seen after the laptop slept mid-request) would
+# otherwise hold the lock forever and block every later run.
+step() {
+    local name="$1" limit="$2" pid watchdog rc=0
+    shift 2
+    log "$name"
+    "$@" &
+    pid=$!
+    ( sleep $((limit * 60)); echo "$(date '+%Y-%m-%dT%H:%M:%S') timed out after $limit minutes: $name"; kill_tree "$pid" ) &
+    watchdog=$!
+    wait "$pid" || rc=$?
+    kill_tree "$watchdog"
+    wait "$watchdog" 2>/dev/null || true
+    if [ "$rc" -ne 0 ]; then
+        failed+=("$name")
+        log "FAILED: $name"
+    fi
+}
 
 pull_from_github() {
     # --prefer-ssh keeps the API token out of the clone URLs.
@@ -131,11 +157,11 @@ snapshot_with_restic() {
         --keep-daily 30 --keep-monthly 12 --keep-yearly 5
 }
 
-step "pull $GITHUB_USER from GitHub into $MIRROR_DIR" pull_from_github "$@"
+step "pull $GITHUB_USER from GitHub into $MIRROR_DIR" 120 pull_from_github "$@"
 if assert_no_tokens_in_configs; then
-    step "sync gists, wikis and records into $ARCHIVE_REPO" sync_archive_repo
-    step "push mirrors to GitLab" push_to_gitlab
-    step "snapshot to $RESTIC_REPOSITORY" snapshot_with_restic
+    step "sync gists, wikis and records into $ARCHIVE_REPO" 15 sync_archive_repo
+    step "push mirrors to GitLab" 90 push_to_gitlab
+    step "snapshot to $RESTIC_REPOSITORY" 60 snapshot_with_restic
 else
     failed+=("a mirror config contains a credential; skipped GitLab and restic")
 fi
