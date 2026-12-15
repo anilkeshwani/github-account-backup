@@ -157,7 +157,7 @@ snapshot_with_restic() {
         --keep-daily 30 --keep-monthly 12 --keep-yearly 5
 }
 
-step "pull $GITHUB_USER from GitHub into $MIRROR_DIR" 120 pull_from_github "$@"
+step "pull $GITHUB_USER from GitHub into $MIRROR_DIR" 75 pull_from_github "$@"
 if assert_no_tokens_in_configs; then
     step "sync gists, wikis and records into $ARCHIVE_REPO" 15 sync_archive_repo
     step "push mirrors to GitLab" 90 push_to_gitlab
